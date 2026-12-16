@@ -12,10 +12,27 @@ This project is licensed under the MIT License.
 
 
 ## How to use:
+
+Prerequisites: dmd, and `rc.exe` or `windres`, on PATH. Windows only.
+
+
 1. Clone or download the repo.
-2. Place the **wings** folder in your project folder.
-3. Import **wings** module in your source file. Done.
-4. NOTE: You need a manifest file to style your gui. Copy and paste the `app.exe.manifest` file from this repo to your exe location. And rename the file with your exe file's name. For example, if your exe file's name is `program.exe`, the manifest file must be `program.exe.manifest`.
+2. Place the **wings** folder (it contains wings lib files + `wings_build.d`) and **make_wings.bat** in your project folder.
+3. Run **make_wings.bat**, it will generate **wings.exe**. It's the builder tool.
+   It will ask: add its folder to PATH? `[Y]` = shared mode, `[N]` = copy mode.
+4. In your project, `import wings, and use **wings.exe** to run/build your project.
+5. Options for wings.exe:
+   - `wings app.d -run`                 -> debug build + run, out = app.exe, console visible
+   - `wings app.d -build`               -> release build, out = app.exe, /subsystem:windows
+   - `wings app.d -build -of=MyApp.exe` -> release build, out = MyApp.exe
+
+   Other options:
+   - `--out=<file_name>` -> Set the output file name, same as -of.
+   - `-df="<flags>"`    -> Extra flags passed to dmd, e.g. `-df="-L/subsystem:console"`.
+6. Copy mode vs shared mode - the builder autodetects:
+   - If `wings/` is next to `app.d` -> copy mode, lib is your per-project copy.
+   - If not -> shared mode, lib is the `wings/` next to `wings.exe`. No need to copy `wings/` into each project.
+   In shared mode, only add the **folder containing wings.exe** to PATH. 
 
 ## Sample code
 Below is the code that created the window in above screenshot
