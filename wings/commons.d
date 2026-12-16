@@ -10,6 +10,10 @@ import wings.colors;
 import wings.enums;
 import wings.fonts;
 import wings.events;
+import wings.resource_ids;
+__gshared int[string] wingsResourceIds;
+void setWingsResourceIds(int[string] m) { wingsResourceIds = m; }
+
 
 package enum uint gBkColor = 0xF0F0F0; // 0xf5f5f5; // Global Back color for window
 enum string mnf1 = "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' ";
@@ -413,6 +417,38 @@ int arraySearch(t, u)(t[] aArray, u item )
     }
     return -1;
 }
+
+// This function will return an HICON. It will load the icon from a .res file if the path is found in wingsResourceIds map. Otherwise it will load the icon from disk.
+HICON loadIconFromPath(string iconpath)
+{
+    if (iconpath == "") return LoadIconW(null, IDI_WINLOGO);
+
+    auto idPtr = iconpath in wingsResourceIds;
+    if (idPtr is null) return null; // wings.exe was not run for this path
+    return LoadIconW(GetModuleHandleW(null), MAKEINTRESOURCEW(*idPtr));
+}
+
+HCURSOR loadCursorFromPath(string cursorpath)
+{
+    if (cursorpath == "") return LoadCursorW(null, IDC_ARROW);
+
+    auto idPtr = cursorpath in wingsResourceIds;
+    if (idPtr is null) return null;
+    return LoadCursorW(GetModuleHandleW(null), MAKEINTRESOURCEW(*idPtr));
+}
+
+HBITMAP loadBitmapFromPath(string bmpath)
+{
+    if (bmpath == "") return null;
+
+    auto idPtr = bmpath in wingsResourceIds;
+    if (idPtr is null) return null;
+    return cast(HBITMAP) LoadImageW(GetModuleHandleW(null), MAKEINTRESOURCEW(*idPtr),
+        IMAGE_BITMAP, 0, 0, LR_DEFAULTCOLOR);
+}
+
+
+
 
 mixin template EnableWindowsSubSystem(  )
 {

@@ -44,7 +44,7 @@ class Font {
         if (createNow) this.createFontHandle();
     }
 
-    this(Font src, string func = __FILE__) {
+    this(Font src, string func = __FUNCTION__) {
         this.copyFrom(src);
         this.mFunc = func;
     }

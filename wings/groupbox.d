@@ -162,7 +162,9 @@ class GroupBox: Control
         int mTxtWidth;
         static int gbNumber = 1;
         GroupBoxStyle mGBStyle;
+        Color mLineColor;
         Control[] mControls;
+
 
 
         void resetGDIObjects(bool brpn) {

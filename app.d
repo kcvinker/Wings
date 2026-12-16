@@ -1,7 +1,8 @@
-#!rdmd
+
 import std.stdio;
 import wings;
 
+// mixin EnableWindowsSubSystem;
 // Since, Wings use delegates for event handling and D is an OOP language...
 // We can wrap up the entire app in a class. It's handy.
 class App {

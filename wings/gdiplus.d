@@ -1,5 +1,6 @@
 module wings.gdiplus; // Created on : 04-Jun-22 11:16:02 PM
 //pragma(lib, "Gdiplus"); // Required for linker to find the right lib.
+import wings.resource_ids;
 
 /*
  Note : Microsoft developed Gdi+ as a successor of old GDI functions.
@@ -78,6 +79,55 @@ class GdiPlus {
         return null;
     }
 
+    static GpBitmap* loadGdiplusImageFromPath(string path)
+    {
+        if (path == "") return null;
+        GpBitmap* bmp = null;
+
+        auto idPtr = path in wingsResourceIds;
+        if (idPtr is null) return null;
+
+        // PNG/JPG are RCDATA, not BITMAP - load via stream, not GdipCreateBitmapFromResource
+        HMODULE hMod = GetModuleHandleW(null);
+        HRSRC hRes = FindResourceW(hMod, MAKEINTRESOURCEW(*idPtr), RT_RCDATA);
+        if (hRes is null) return null;
+
+        HGLOBAL hData = LoadResource(hMod, hRes);
+        if (hData is null) return null;
+
+        DWORD size = SizeofResource(hMod, hRes);
+        void* pData = LockResource(hData);
+        if (pData is null) return null;
+
+        // Copy to movable memory for the stream - LockResource memory is read-only
+        HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, size);
+        if (hMem is null) return null;
+        void* pMem = GlobalLock(hMem);
+        memcpy(pMem, pData, size);
+        GlobalUnlock(hMem);
+
+        void* pStream = null;
+        if (CreateStreamOnHGlobal(hMem, TRUE, &pStream) != 0)  {
+            GlobalFree(hMem);
+            return null;
+        }
+
+        int releaseStream(void* s)  {
+            if (s is null) return 0;
+            auto vtbl = *cast(void***) s;
+            auto releaseFn = cast(int function(void*)) vtbl[2]; // IUnknown::Release
+            return releaseFn(s);
+        }
+
+        if (GdipCreateBitmapFromStream(pStream, &bmp) != 0)   {
+            releaseStream(pStream);
+            return null;
+        }
+        releaseStream(pStream);
+        return bmp;
+    }
+
+
     static Status setResolution(void* pBmp, int x, int y) {
        return GdipBitmapSetResolution(pBmp, x, y) ;
     }
@@ -98,35 +148,6 @@ class GdiPlus {
         return null;
     }
 
-    // final Status resizeImage(void* result, void* pImg, int width, int height, 
-    //                         InterPolationMode ipMode = InterPolationMode.highQualityBiCubic)  {
-    //     // TODO
-    //     auto oldSize = this.getImageSize(pImg);
-    //     if (oldSize.valueReady) {
-    //         // void* pBmp ;
-    //         auto ret = createBitmapFromScanZero(&result, width, height) ;
-    //         if (ret == Status.ok) {
-    //             void* graphics;
-    //             ret = GdipGetImageGraphicsContext(&result, &graphics); // graphics is the result
-    //             print("last result ", ret) ;
-    //             ret = GdipSetInterpolationMode(&graphics, ipMode);
-    //             ret = GdipSetPixelOffsetMode(&graphics, PixelOffsetMode.highQuality);
-    //             void* imgAttr;
-    //             ret = GdipCreateImageAttributes(&imgAttr); //imgAttr is the return value
-    //             if (ret != Status.ok) {
-    //                 GdipDisposeImageAttributes(imgAttr);
-    //                 GdipDeleteGraphics(graphics);
-    //                 GdipDisposeImage(result);
-    //             }
-    //             auto res = GdipDrawImageRectRect(&graphics, pImg, 0, 0, oldSize.width, oldSize.height, 
-    //                                     0, 0, width, height, GpUnit.unitPixel, &imgAttr, null, null) ;
-                
-    //             return res ;
-    //         }
-    //     }
-    //     return Status.Aborted;
-
-    // }
 
     final Size getImageSize(void* img) {
         Size ss = Size(-1, -1) ;
@@ -197,9 +218,32 @@ extern (Windows) {
                                     GpUnit srcUnit, const void* imageAttributes,
                                     void* callback, void* callbackData);
 
+    // GpStatus GdipCreateBitmapFromResource(HINSTANCE, const WCHAR*, GpBitmap**)
+    int GdipCreateBitmapFromResource(
+        void* hInstance,
+        const(wchar)* lpBitmapName,
+        GpBitmap** bitmap
+    );
+
     Status GdipCreateFromHDC(HDC hdc, GpGraphics** graphics);
+    struct GpBitmap {} 
+
+    int GdipCreateBitmapFromStream(void* stream, GpBitmap** bitmap);
+    void* FindResourceW(void* hModule, const(wchar)* lpName, const(wchar)* lpType);
+    void* LoadResource(void* hModule, void* hResInfo);
+    void* LockResource(void* hResData);
+    uint SizeofResource(void* hModule, void* hResInfo);
+    void* GlobalAlloc(uint uFlags, size_t dwBytes);
+    void* GlobalLock(void* hMem);
+    int GlobalUnlock(void* hMem);
+    int GlobalFree(void* hMem);
+    int CreateStreamOnHGlobal(void* hGlobal, int fDeleteOnRelease, void** ppstm);
+    void memcpy(void* dst, const(void)* src, size_t n);
     
 }
+
+enum RT_RCDATA = cast(const(wchar)*) 10;
+enum GMEM_MOVEABLE = 0x0002;
 
 
 

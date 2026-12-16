@@ -34,7 +34,7 @@ import std.stdio;
 
 
 import wings.enums: TrayMenuTrigger, BalloonIcon;
-import wings.commons: print, CM_TRAY_MSG, fromHwndTo;
+import wings.commons: print, CM_TRAY_MSG, fromHwndTo, loadIconFromPath;
 import wings.application: appData;
 import wings.events;
 
@@ -69,14 +69,14 @@ class TrayIcon
         if (iconpath == "") {
             this.mTrayHicon = LoadIconW(null, IDI_WINLOGO);
         } else {
-            this.mTrayHicon = LoadImageW(null, iconpath.toUTF16z, IMAGE_ICON, 0, 0, LIMG_FLAG);
+            this.mTrayHicon = loadIconFromPath(iconpath);
+
             if (!this.mTrayHicon) {
-                this.mTrayHicon = LoadIconW(null, IDI_WINLOGO);
+                // this.mTrayHicon = LoadIconW(null, IDI_WINLOGO);
                 print("Can't create icon. Error -", GetLastError());
             } else {
                 this.mDestroyIcon = true; // We can destroy the icon when we close.
             }
-
         }
         auto tlen = this.mTooltip.length;
         this.mNid.hWnd = this.mMsgHwnd;
@@ -89,13 +89,35 @@ class TrayIcon
         Shell_NotifyIconW(NIM_ADD, &this.mNid);
     }
 
-    ~this()
-    {        
-        DestroyWindow(this.mMsgHwnd);
-        Shell_NotifyIconW(NIM_DELETE, &this.mNid);
-        if (this.mDestroyIcon) DestroyIcon(this.mTrayHicon);
-        if (this.mCmenuUsed) this.mCmenu.destroy(); 
-        print("TrayIcon dtor worked");  
+    ~this() {
+        // 1. Restore original first, while window is still alive.
+        //    This destroys the temp HICON.
+        if (this.mTempActive)
+            this.restoreIcon();
+
+        // 2. Remove from tray while window is still alive.
+        if (this.mMsgHwnd)
+            Shell_NotifyIconW(NIM_DELETE, &this.mNid);
+
+        // 3. Destroy the owned HICON exactly once.
+        if (this.mDestroyIcon && this.mTrayHicon) {
+            DestroyIcon(this.mTrayHicon);
+            this.mTrayHicon = null;
+            this.mOrigHicon = null;
+            this.mDestroyIcon = false;
+        }
+
+        // 4. Destroy menu
+        if (this.mCmenuUsed && this.mCmenu)
+            this.mCmenu.destroy();
+
+        // 5. Destroy window LAST
+        if (this.mMsgHwnd) {
+            DestroyWindow(this.mMsgHwnd);
+            this.mMsgHwnd = null;
+        }
+
+        print("TrayIcon dtor worked");
     }
     
     /// Add a context menu to tray icon with menu items. 
@@ -127,8 +149,7 @@ class TrayIcon
 		this.mNid.szInfoTitle[0..ttLen] = title.toUTF16;
 		this.mNid.szInfo[0..msgLen] = message.toUTF16;
         if (icon == BalloonIcon.custom && icoPath != "") {
-            this.mNid.hIcon  = LoadImageW(null, icoPath.toUTF16z, IMAGE_ICON, 0, 0, LIMG_FLAG);
-
+            this.mNid.hIcon = loadIconFromPath(icoPath);
             // If any error happened, we will use our base icon.
             if (!this.mNid.hIcon) {
                 this.mNid.hIcon = this.mTrayHicon;
@@ -150,8 +171,68 @@ class TrayIcon
         this.mNid.uFlags = 0;
     }
 
+    /// Temporarily replace the tray icon.
+    /// Pass "" to use the default icon as the temporary one.
+    /// Returns false if the icon could not be loaded.
+    bool setTempIcon(string iconpath = "")
+    {
+        // If a temp icon is already active, remove it first
+        // so we don't leak the previous temp HICON.
+        if (this.mTempActive)
+            this.restoreIcon();
+
+        HICON hNew;
+        bool destroyNew = false;
+
+        if (iconpath == "") {
+            hNew = LoadIconW(null, IDI_WINLOGO);
+        } else {
+            hNew = loadIconFromPath(iconpath);
+        }
+
+        if (!hNew) {
+            print("Can't create temp icon. Error -", GetLastError());
+            return false;
+        }
+        destroyNew = true;
+        this.mTempHicon = hNew;
+        this.mTempDestroy = destroyNew;
+        this.mTempActive = true;
+
+        // Swap in the NOTIFYICONDATA and push it
+        this.mNid.hIcon = hNew;
+        this.mNid.uFlags = NIF_ICON;
+        Shell_NotifyIconW(NIM_MODIFY, &this.mNid);
+
+        return true;
+    }
+
+    /// Restore the original tray icon set in the ctor.
+    void restoreIcon()
+    {
+        if (!this.mTempActive)
+            return;
+
+        this.mNid.hIcon = this.mOrigHicon;
+        this.mNid.uFlags = NIF_ICON;
+        Shell_NotifyIconW(NIM_MODIFY, &this.mNid);
+
+        // Now it is safe to destroy the temp icon
+        if (this.mTempDestroy && this.mTempHicon) {
+            DestroyIcon(this.mTempHicon);
+        }
+
+        this.mTempHicon = null;
+        this.mTempDestroy = false;
+        this.mTempActive = false;
+
+        // Keep mTrayHicon in sync so your dtor / other code
+        // still sees the real current icon
+        this.mTrayHicon = this.mOrigHicon;
+    }
+
     /// Get the context menu of this tray icon.
-    final ContextMenu contextMenu() {return this.mCmenu;}
+    ContextMenu contextMenu() {return this.mCmenu;}
 
     /// Get the menu trigger of this tray icon.
     TrayMenuTrigger menuTrigger() {return this.mMenuTrigger;}
@@ -173,12 +254,14 @@ class TrayIcon
     }
 
     /// Get the icon path
-    final string iconPath() {return this.mIcopath;}
+    string iconPath() {return this.mIcopath;}
 
     /// Set the user defined icon
-    final void iconPath(string icopath)
+    void iconPath(string icopath)
     {
-        this.mTrayHicon = LoadImageW(null, icopath.toUTF16z, IMAGE_ICON, 0, 0, LIMG_FLAG);
+        this.mIcopath = icopath;
+        this.mTrayHicon = loadIconFromPath(icopath);
+
         if (!this.mTrayHicon) {
             this.mTrayHicon = LoadIconW(null, IDI_WINLOGO);
             print("Can't create icon with", icopath);   
@@ -221,6 +304,11 @@ class TrayIcon
     string mIcopath;    
     HICON mTrayHicon;    
     NOTIFYICONDATAW mNid;
+
+    HICON mOrigHicon;
+    HICON mTempHicon;
+    bool mTempActive = false;
+    bool mTempDestroy = false;
 
     void createMsgOnlyWindow()
     {

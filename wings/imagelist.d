@@ -200,35 +200,37 @@ class Image
         {
             // print("Loading image from file:", filePath);
             appData.initGdiPlus();
-            auto status = GdipLoadImageFromFile(toUTF16z(filePath), &this.mImage);
-            // ptf("GdipLoadImageFromFile status: %s", status);
-            if (status != Status.ok) {throw new Exception("Failed to load image");}
+            // auto status = GdipLoadImageFromFile(toUTF16z(filePath), &this.mImage);
+            this.mImage = cast(GpImage*) GdiPlus.loadGdiplusImageFromPath(filePath);
+            if (!this.mImage) {
+                throw new Exception("Failed to load image from file: " ~ filePath);
+            }    
         }
 
         ~this()
         {
-            if(mImage) { 
-                GdipDisposeImage(mImage); 
-                mImage = null;    
+            if(this.mImage) { 
+                GdipDisposeImage(this.mImage); 
+                this.mImage = null;    
             }
         }
 
         @property uint width()  
         { 
-            if (!mImage) return 0;
-            GdipGetImageWidth(mImage, &mWidth);
-            return mWidth; 
+            if (!this.mImage) return 0;
+            GdipGetImageWidth(this.mImage, &this.mWidth);
+            return this.mWidth; 
         }
 
         @property uint height()  
         { 
-            if (!mImage) return 0;
-            GdipGetImageHeight(mImage, &mHeight);
-            return mHeight; 
+            if (!this.mImage) return 0;
+            GdipGetImageHeight(this.mImage, &this.mHeight);
+            return this.mHeight; 
         }
 
-        @property GpImage* handle() { return mImage; }
-        @property SIZE size() { return SIZE(mWidth, mHeight); }
+        @property GpImage* handle() { return this.mImage; }
+        @property SIZE size() { return SIZE(this.mWidth, this.mHeight); }
         
         void draw(HDC hdc, int x, int y, int w, int h)
         {

@@ -33,18 +33,21 @@ class MessageForm
         if (!this.mNotray && this.mTray) {
             destroy(this.mTray);
         }
+
         if (this.mHkeyMap.length) {
             foreach (hkid; this.mHkeyMap.keys) {
                 UnregisterHotKey(this.mHandle, hkid);
             }
             this.mHkeyMap.clear;
         }
+
         if (this.mTimerMap.length) {
             foreach (tid, tmr; this.mTimerMap) {
                 tmr.destroy();
             }
             this.mTimerMap.clear;
         }
+
         print("MessageForm destructor worked");
     }
 
@@ -139,6 +142,19 @@ class MessageForm
         auto tmr = new Timer(this.mHandle, interval_ms, pFunc, true);
         this.mTimerMap[tmr.id] = tmr;
         return tmr;
+    }
+
+    /// Show a different icon while processing, e.g. IME busy state.
+    bool setTempTrayIcon(string iconpath = "")
+    {
+        if (this.mTray) return this.mTray.setTempIcon(iconpath);
+        return false;
+    }
+
+    /// Go back to the normal tray icon.
+    void restoreTrayIcon()
+    {
+        if (this.mTray) this.mTray.restoreIcon();
     }
 
     /// Returns the tray tip text if a tray icon is set, otherwise returns an empty string.
