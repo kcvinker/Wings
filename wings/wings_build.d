@@ -194,29 +194,70 @@ string escapeRegex(string s)
     return outStr;
 }
 
-string generateRc(Resource[] resources, string manifestPath)
+string escapeRcPath(string p)
+{
+    // rc.exe treats \t, \a, \n etc. in quoted paths as escapes.
+    // Double every backslash so D:\Tests\app.manifest stays literal.
+    return p.replace("\\", "\\\\");
+}
+
+string generateRc(Resource[] resources, string manifestPath, string projDir)
 {
     string[] lines;
     foreach (r; resources)
-        lines ~= format!"%s %s \"%s\""(r.id, r.kind, r.path);
+    {
+        string absRes = r.path.isAbsolute ? r.path : buildPath(projDir, r.path);
+        lines ~= format!"%s %s \"%s\""(r.id, r.kind, escapeRcPath(absRes));
+    }
     // Manifest always - every Podius app wants native theme
     if (manifestPath.length)
-        lines ~= format!"1 24 \"%s\""(manifestPath);
+        lines ~= format!"1 24 \"%s\""(escapeRcPath(manifestPath));
     return lines.join("\n") ~ "\n";
+}
+
+string findRcExe()
+{
+    // rc.exe is in Windows SDK bin, usually not in PATH.
+    // Scan C:\Program Files (x86)\Windows Kits\10\bin\<version>\x64\rc.exe
+    // and the non-x86 Kits folder, pick highest version.
+    string[] candidates;
+    foreach (kitsRoot; [`C:\Program Files (x86)\Windows Kits\10\bin`,
+                        `C:\Program Files\Windows Kits\10\bin`])
+    {
+        if (!exists(kitsRoot)) continue;
+        foreach (entry; dirEntries(kitsRoot, SpanMode.shallow))
+        {
+            if (!entry.isDir) continue;
+            string rcExe = buildPath(entry.name, "x64", "rc.exe");
+            if (exists(rcExe)) candidates ~= rcExe;
+        }
+    }
+    if (candidates.length == 0) return "";
+    candidates.sort!((a, b) => a > b);
+    return candidates[0];
 }
 
 bool compileRc(string rcPath, string resPath)
 {
-    try  {
-        auto res = execute(["rc", "/fo", resPath, rcPath]);
-        if (res.status == 0) return true;
-        writeln("rc.exe failed, trying windres...");
+    string[] rcTools = ["rc"];
+    string sdkRc = findRcExe();
+    if (sdkRc.length) rcTools ~= sdkRc;
+
+    foreach (rcTool; rcTools)
+    {
+        try  {
+            auto res = execute([rcTool, "/fo", resPath, rcPath]);
+            if (res.status == 0) return true;
+            writeln(rcTool, " failed, trying next...");
+            writeln(res.output);
+        }
+        catch (Exception) { /* not found, try next */ }
     }
-    catch (Exception) { /* rc not found, try windres */ }
 
     try   {
         auto res = execute(["windres", rcPath, "-O", "coff", "-o", resPath]);
         if (res.status == 0) return true;
+        writeln(res.output);
     }
     catch (Exception) { /* windres not found */ }
 
@@ -253,9 +294,10 @@ int main(string[] args)
 
         else if (a.startsWith("-df=")) {
             string rest = a[4 .. $].strip().strip(`"`);
-            foreach (part; rest.split(" "))
+            foreach (part; rest.split(" ")) {
                 if (part.length)
                     extraDmdFlags ~= part.strip(`"`);
+            }
 
         } else if (a.startsWith("-"))  {
             writefln("Unknown flag: %s", a);
@@ -264,21 +306,17 @@ int main(string[] args)
             mainFile = a;
     }
 
-    if (mainFile.length == 0)
-    {
+    if (mainFile.length == 0) {
         writeln("Usage: wings app.d -run | -build [-of=MyApp.exe]");
         return 1;
     }
-    if (!doRun && !doBuild)
-    {
-        // Default to -run if neither given, like dmd -run habit
-        doRun = true;
-    }
+
+    // Default to -run if neither given, like dmd -run habit
+    if (!doRun && !doBuild) doRun = true;
 
     string cwd = getcwd();
     string appName = baseName(mainFile).stripExtension();
-    if (outExe.length == 0)
-        outExe = appName ~ ".exe";
+    if (outExe.length == 0) outExe = appName ~ ".exe";
 
     // Autodetect: copy mode if wings/ is next to app.d, else shared mode.
     // Copy mode: lib + res + ids all in ./wings/ (per-project copy).
@@ -295,8 +333,7 @@ int main(string[] args)
     string resourceIdsPath;
     string resourceIdsModule;
     bool sharedIds = false;
-    if (copyMode)
-    {
+    if (copyMode)  {
         wingsDir = localWingsDir;
         resPath = buildPath(wingsDir, "wings.res");
         rcPath = buildPath(wingsDir, "wings.rc");
@@ -304,9 +341,8 @@ int main(string[] args)
         hashPath = buildPath(wingsDir, "wings.resources.hash");
         resourceIdsPath = buildPath(wingsDir, "resource_ids.d");
         resourceIdsModule = "wings.resource_ids";
-    }
-    else
-    {
+    
+    } else  {
         wingsDir = buildPath(exeDir, "wings");
         resPath = buildPath(projDir, appName ~ ".res");
         rcPath = buildPath(projDir, appName ~ ".rc");
@@ -321,6 +357,25 @@ int main(string[] args)
     // 1. Collect resources from main file (scan=file mode from make_res.py)
     auto resources = collectResources([mainFile]);
 
+    // Fail early with full path if a resource file is missing.
+    // dmd/linker errors for missing .res give no hint which file is absent.
+    bool missingResource = false;
+    foreach (r; resources)
+    {
+        string absRes = r.path.isAbsolute ? r.path : buildPath(projDir, r.path);
+        if (!exists(absRes))
+        {
+            writefln("ERROR: resource file not found: %s", absRes);
+            writefln("       Referenced in %s as \"%s\"", mainFile, r.path);
+            missingResource = true;
+        }
+    }
+    if (missingResource)
+    {
+        writeln("Copy the missing file(s) next to your source file, then run again.");
+        return 1;
+    }
+
     // 2. Manifest - always generated from template in this file.
     //    Lib could also hold it in manifest.d, same template.
     string manifestText = MANIFEST_TEMPLATE.replace("{app_name}", appName);
@@ -328,19 +383,16 @@ int main(string[] args)
     std.file.write(manifestPath, manifestText);
 
     // 3. RC - resources + manifest 1 24
-    string rcText = generateRc(resources, manifestPath);
+    string rcText = generateRc(resources, manifestPath, projDir);
     std.file.write(rcPath, rcText);
     writefln("Wrote %s", rcPath);
 
     // 4. Compile RC -> RES, skip if unchanged
     string newHash = sha256Hex(rcText);
     string oldHash = exists(hashPath) ? readText(hashPath).strip() : "";
-    if (newHash == oldHash && exists(resPath))
-    {
+    if (newHash == oldHash && exists(resPath))  {
         writeln("Resources unchanged, skipping rc.exe");
-    }
-    else
-    {
+    } else  {
         if (compileRc(rcPath, resPath))
             writefln("Wrote %s", resPath);
         std.file.write(hashPath, newHash);
@@ -390,7 +442,7 @@ int main(string[] args)
 
     // 6. Build with dmd - always link podius.res, no -version flag needed
     //    Debug (-run): -debug. Release (-build): -release -O
-    string[] dmdArgs = ["dmd", "-I=" ~ wingsDir, "-I=" ~ projDir, "-m64", "-i", mainFile, resPath, "-of=" ~ outExe];
+    string[] dmdArgs = ["dmd", "-I=" ~ dirName(wingsDir), "-I=" ~ projDir, "-m64", "-i", mainFile, resPath, "-of=" ~ outExe];
     if (sharedIds)
         dmdArgs ~= resourceIdsPath; // shared mode: ids file lives next to source, not in lib
     if (doRun && !doBuild)

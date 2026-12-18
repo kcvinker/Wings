@@ -1,5 +1,10 @@
 Wings changelog
 
+Version 1.3.077 (18-Dec-2026)
+    Fixed bugs in wings_builder.d & make_wings.bat.
+        wings.exe now show proper error messages when resources not found.
+        make_wings.bat now show user friendly messages if wings.exe is already in PATH.
+
 Version 1.3.076 (16-Dec-2026)
     Added wings_builder.d & make_wings.bat. You can run the bat file to make the builder tool.
     Added unified resource map: Your resources like icon/image etc will be embed in exe files. Manifest file also embed in exe file. Builder tool is do the tricky jobs for you. You just need to use the resource file paths in code as usual. 
